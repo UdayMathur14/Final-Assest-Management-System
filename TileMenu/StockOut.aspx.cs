@@ -896,7 +896,9 @@ namespace TileMenu
             cmd.Parameters.Add(paramSohid);
 
             String a;
-            if (txtresven.Text == String.Empty)
+            // If user left the dropdown on the default placeholder (value "-1") or nothing selected,
+            // don't store the placeholder text in the database. Save empty string instead.
+            if (txtresven.SelectedItem == null || txtresven.SelectedValue == "-1" || string.IsNullOrWhiteSpace(txtresven.SelectedItem.Text))
             {
                 a = "";
             }

@@ -22,10 +22,10 @@
             <fieldset>
                 <legend><b>Repair Report :</b></legend>
                 <br>
-                <div style="overflow-x:scroll; width: 70%; text-align:center; margin:auto" >
+                <div style="overflow-x:scroll; width: 95%; text-align:left; margin:auto" >
                 <asp:GridView ID="GridView1" runat="server" AutoGenerateColumns="True" ForeColor="Black" GridLines="Both" BackColor="White"
                     BorderColor="#666666" BorderStyle="Solid" BorderWidth="1px"
-                    Width="100%" CellPadding="5" RowStyle-Height="30px" >
+                    Width="100%" CellPadding="5" RowStyle-Height="30px" Style="min-width:1200px" >
                     <FooterStyle BackColor="#E3E3E1" />
                     <RowStyle BackColor="#ffffcc" />
 

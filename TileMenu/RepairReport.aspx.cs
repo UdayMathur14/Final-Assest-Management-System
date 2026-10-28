@@ -35,7 +35,7 @@ namespace TileMenu
 
             string strqry = " select Product_Name,ProductDetail_AssetCode as AssetCode," +
                             " ProductDetail_SerialNo as SerialNo," +
-                            " convert(varchar(50),StockOut_IssueDate,106) as IssueDate,StockOut_Remarks as Remarks,Stockout_GatePassNo as GatePass," +
+                            " convert(varchar(50),StockOut_IssueDate,106) as IssueDate,StockOut_Remarks as Remarks,Stockout_GatePassNo as GatePass, CASE WHEN ISNULL(LTRIM(RTRIM(StockOut_Responsible)),'')='-----Select----' THEN '' ELSE StockOut_Responsible END as Vendor,StockOut_EmpName as GivenBy," +
                             " convert(varchar(50),StockReturn_ReturnDate,106) as ReturnDate,stockReturn_BillNo as BillNo,stockreturn_remarks as RepaireRemarks,ProductDetail_OldSrNo as [Old SerialNo],StockReturn_cost as RepaireCost " +
                             " ,CAST(ROUND((StockReturn_cost *18)/100, 2) AS decimal(10,2))  as TaxAmount, CAST(ROUND(((StockReturn_cost *18)/100)+StockReturn_cost, 2) AS decimal(10,2)) as TotalCost from [dbo].[Inv_StockOut] " +
                             " left join [Inv_StockReturn] on [Inv_StockOut].StockOut_Id=[Inv_StockReturn].StockReturn_StockOut_Id " +
