@@ -5,128 +5,49 @@
 
 
     <script type="text/javascript">
-        function validate() {
-            var ddlproduct = document.getElementById("<%=ddlproduct.ClientID %>");
-            var sravl = document.getElementById("<%=Hidden1.ClientID %>");
-            var ddlmake = document.getElementById("<%=ddlmake.ClientID %>");
-            var ddltype = document.getElementById("<%=ddltype.ClientID %>");
-            var ddlmodel = document.getElementById("<%=ddlmodel.ClientID %>");
-            var ddlsrno = document.getElementById("<%=ddlsrno.ClientID %>");
-            var ddlassetcode = document.getElementById("<%=ddlassetcode.ClientID %>");
-            var ddlemployee = document.getElementById("<%=ddlemployee.ClientID %>");
-            <%--var txtcostcenter = document.getElementById("<%=<%--txtcostcenter.ClientID--%> %> ");--%>
-            var ddlOAC = document.getElementById("<%=ddlOAC.ClientID %>");
+        function validateStockOut(button) {
+            if (button.getAttribute('data-submitting') === 'true') return false;
 
-            var txtdate = document.getElementById("<%=txtdate.ClientID %>");
-            var ddlissuetype = document.getElementById("<%=ddlissuetype.ClientID %>");
-            var txterdate = document.getElementById("<%=txterdate.ClientID %>");
-            var txtresven = document.getElementById("<%=txtresven.ClientID %>");
-            var txtlocation = document.getElementById("<%=txtlocation.ClientID %>");
-            var typemaster = document.getElementById("<%=typemaster.ClientID %>");
-            var typemasterValue = $("#<%=typemaster.ClientID %> input:checked").val();
-
-            var ddlissuedhw = document.getElementById("<%=ddlissuedhw.ClientID %>");
-
-
-            if (txtdate.value == "") {
-                alert("Issue Date can not be left blank !");
-                txtdate.focus();
-                return false;
-            }
-
-            if (ddlproduct.value == "-1") {
-                alert("Please Select Product Name");
-                ddlproduct.focus();
-                return false;
-            }
-            if (ddlmake.value == "-1") {
-                alert("Please Select Make Name");
-                ddlmake.focus();
-                return false;
-            }
-            if (ddltype.value == "-1") {
-                alert("Please Select Product Type Name");
-                ddltype.focus();
-                return false;
-            }
-            if (ddlmodel.value == "-1") {
-                alert("Please Select Model Name");
-                ddlmodel.focus();
-                return false;
-            }
-            if (ddlsrno.value == "-1") {
-                alert("Serial No.can not be left blank !");
-                ddlsrno.focus();
-                return false;
-            }
-            if (ddlissuetype.value == "-1") {
-                alert("Please Select Issue Type");
-                ddlissuetype.focus();
-                return false;
-            }
-            if (typemasterValue == "Hardware" && sravl.value == "Non Consumable") {
-                if (ddlassetcode.value == "-1") {
-                    alert("Asset Code can not be left blank !");
-                    ddlassetcode.focus();
+            var fields = [
+                ['<%=txtdate.ClientID%>', 'Issue Date'],
+                ['<%=ddlproduct.ClientID%>', 'Product'],
+                ['<%=ddlmake.ClientID%>', 'Make'],
+                ['<%=ddltype.ClientID%>', 'Type'],
+                ['<%=ddlmodel.ClientID%>', 'Model'],
+                ['<%=ddlsrno.ClientID%>', 'Serial No.'],
+                ['<%=ddlassetcode.ClientID%>', 'Asset Code'],
+                ['<%=ddlemployee.ClientID%>', 'Issued To'],
+                ['<%=txtEmpName.ClientID%>', 'Name'],
+                ['<%=TxtEmail.ClientID%>', 'Email'],
+                ['<%=txtresven.ClientID%>', '<%=Label15.Text%>'],
+                ['<%=txtlocation.ClientID%>', '<%=Label16.Text%>'],
+                ['<%=ddlissuetype.ClientID%>', 'Issue Type'],
+                ['<%=ddlissuedhw.ClientID%>', 'Issued/Available Laptop/Desktop']
+            ];
+            for (var i = 0; i < fields.length; i++) {
+                var field = document.getElementById(fields[i][0]);
+                if (!field || field.disabled) continue;
+                var empty = !field.value.trim() || field.value === '-1';
+                if (field.tagName === 'SELECT' && field.selectedIndex >= 0) {
+                    empty = empty || !field.options[field.selectedIndex].text.trim();
+                }
+                field.setAttribute('aria-invalid', empty ? 'true' : 'false');
+                if (empty) {
+                    alert(fields[i][1] + ' is required.');
+                    field.focus();
                     return false;
                 }
             }
-
-            if (ddlOAC.value == "Employee") {
-                if (ddlemployee.value == "-1") {
-                    alert("Employee can not be left blank !");
-                    ddlemployee.focus();
-                    return false;
-                }
-
+            var email = document.getElementById('<%=TxtEmail.ClientID%>');
+            if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) {
+                alert('Please enter a valid email address.');
+                email.focus();
+                return false;
             }
-            if (ddlOAC.value == "Internal" || ddlOAC.value == "Site" || ddlOAC.value == "Repair" || ddlOAC.value == "Return to Vendor") {
-                if (txtresven.value == "-1") {
-                    alert("Responsibility/Vendor can not be left blank !");
-                    txtresven.focus();
-                    return false;
-                }
-                if (txtlocation.value == "") {
-                    alert("Location can not be left blank !");
-                    txtlocation.focus();
-                    return false;
-                }
-
-            }
-            if (ddlOAC.value == "Reserved for user") {
-                if (txtresven.value == "-1") {
-                    alert("User can not be left blank !");
-                    txtresven.focus();
-                    return false;
-                }
-                if (txtlocation.value == "") {
-                    alert("Reserved till date can not be left blank !");
-                    txtlocation.focus();
-                    return false;
-                }
-
-            }
-            if (ddlissuetype.value == "Temporary") {
-                if (txterdate.value == "") {
-                    alert("Expected Return Date Can Not be left blank !")
-                    txterdate.focus();
-                    return false;
-                }
-
-            }
-            if (typemasterValue == "Software") {
-                if (ddlOAC.value == "Employee") {
-                    if (ddlissuedhw.value == "-1") {
-                        alert("Issued Asset Can Not be left blank !")
-                        ddlissuedhw.focus();
-                        return false;
-                    }
-                }
-
-            }
-
-            else
-                return true;
+            // Keep the button enabled so Web Forms includes its name in the POST.
+            button.setAttribute('data-submitting', 'true');
+            button.value = 'Submitting...';
+            return true;
         }
     </script>
     <style>
@@ -373,7 +294,7 @@
             <div class="row">
                 <div class="col-12">
                     <div class="form-group">
-                        <asp:Button ID="btnsubmit" runat="server" Text="Submit" OnClick="btnsubmit_Click" CssClass="btn btn-primary btn-save"></asp:Button>
+                        <asp:Button ID="btnsubmit" runat="server" Text="Submit" OnClientClick="return validateStockOut(this);" OnClick="btnsubmit_Click" CssClass="btn btn-primary btn-save"></asp:Button>
 
                     </div>
                 </div>

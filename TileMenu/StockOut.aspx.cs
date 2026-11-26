@@ -7,7 +7,8 @@ using System.Web.UI.WebControls;
 using System.Data.SqlClient;
 using System.Data;
 using System.Net.Mail;
-using System.Security.Cryptography;
+using System.Globalization;
+using System.Text.RegularExpressions;
 namespace TileMenu
 {
     public partial class StockOut : System.Web.UI.Page
@@ -17,6 +18,8 @@ namespace TileMenu
         {
             if (!IsPostBack)
             {
+                ViewState["SubmissionToken"] = Guid.NewGuid().ToString("N");
+                Session[SubmissionSessionKey] = true;
                 Label11.Visible = false;
                 ddlissuedhw.Visible = false;
                 txtdate.Text = DateTime.Now.ToString("dd/MMM/yyyy", System.Globalization.CultureInfo.InvariantCulture);
@@ -35,6 +38,15 @@ namespace TileMenu
 
                 ddlOAC.SelectedValue = "Employee";
                 ddlOAC.Focus();
+                FillSerialNo(true);
+                FillAssetCode(true);
+                var savedMessage = Session["StockOutSavedMessage"] as string;
+                if (savedMessage != null)
+                {
+                    Session.Remove("StockOutSavedMessage");
+                    Clear();
+                    ShowStockOutAlert(savedMessage);
+                }
 
             }
         }
@@ -170,20 +182,35 @@ namespace TileMenu
 
             }
         }
+        private string SubmissionSessionKey
+        {
+            get { return "StockOutSubmission:" + (ViewState["SubmissionToken"] as string); }
+        }
+
+        private static void ResetSelection(ListControl control)
+        {
+            control.ClearSelection();
+            var placeholder = control.Items.FindByValue("-1");
+            if (placeholder != null) placeholder.Selected = true;
+        }
+
         protected void Clear()
         {
             txtdate.Text = "";
-            ddlproduct.SelectedValue = "-1";
-            ddlmake.SelectedValue = "-1";
-            ddltype.SelectedValue = "-1";
-            ddlmodel.SelectedValue = "-1";
-            ddlsrno.SelectedValue = "-1";
-            ddlassetcode.SelectedValue = "-1";
-            //ddlemployee.SelectedValue = "-1";
+            ResetSelection(ddlproduct);
+            ResetSelection(ddlmake);
+            ResetSelection(ddltype);
+            ResetSelection(ddlmodel);
+            FillSerialNo(true);
+            FillAssetCode(true);
+            ResetSelection(ddlemployee);
+            ResetSelection(txtresven);
+            ResetSelection(ddlissuetype);
+            ddlissuedhw.Items.Clear();
+            ddlissuedhw.Items.Add(new ListItem("-----Select----", "-1"));
+            Hidden1.Text = "";
             txtEmpName.Text = "";
-            //txtcostcenter.Text = "";
             TxtEmail.Text = "";
-
             txtlocation.Text = "";
             txterdate.Text = "";
             txtremarks.Text = "";
@@ -509,6 +536,8 @@ namespace TileMenu
         }
         protected void FillEmpDetail()
         {
+            txtEmpName.Text = "";
+            TxtEmail.Text = "";
             string strqry = "";
             if (optcat.SelectedIndex == 0)
             {
@@ -743,271 +772,259 @@ namespace TileMenu
             DataSet Ds = new DataSet();
             Da.Fill(Ds);
 
-            Hidden1.Text = Ds.Tables[0].Rows[0][0].ToString();
+            Hidden1.Text = Ds.Tables[0].Rows.Count > 0 ? Ds.Tables[0].Rows[0][0].ToString() : "";
 
 
         }
+        private static bool HasSelection(ListControl control)
+        {
+            return control.SelectedItem != null && !string.IsNullOrWhiteSpace(control.SelectedValue)
+                && control.SelectedValue != "-1" && !string.IsNullOrWhiteSpace(control.SelectedItem.Text);
+        }
+
+        private static bool TryParseStockOutDate(string value, out DateTime date)
+        {
+            return DateTime.TryParseExact(value.Trim(),
+                new[] { "dd/MMM/yyyy", "d/MMM/yyyy", "dd/MM/yyyy", "d/M/yyyy", "yyyy-MM-dd" },
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
+                && date >= new DateTime(1753, 1, 1);
+        }
+
+        private List<string> ValidateStockOut(out DateTime issueDate, out DateTime? returnDate)
+        {
+            var errors = new List<string>();
+            var selections = new Dictionary<ListControl, string>
+            {
+                { typemaster, "Item Type" }, { ddlOAC, "On Account of" },
+                { ddlproduct, "Product" }, { ddlmake, "Make" }, { ddltype, "Type" },
+                { ddlmodel, "Model" }, { ddlsrno, "Serial No." }, { ddlassetcode, "Asset Code" },
+                { ddlemployee, "Issued To" }, { txtresven, Label15.Text },
+                { ddlissuetype, "Issue Type" }, { ddlissuedhw, "Issued/Available Laptop/Desktop" }
+            };
+            foreach (var selection in selections)
+                if (selection.Key.Visible && !HasSelection(selection.Key))
+                    errors.Add(selection.Value + " is required.");
+            var textFields = new Dictionary<TextBox, string>
+            {
+                { txtEmpName, "Name" }, { TxtEmail, "Email" },
+                { txtlocation, Label16.Text }
+            };
+            foreach (var field in textFields)
+                if (field.Key.Visible && string.IsNullOrWhiteSpace(field.Key.Text))
+                    errors.Add(field.Value + " is required.");
+            if (!TryParseStockOutDate(txtdate.Text, out issueDate))
+                errors.Add("Enter a valid Issue Date (dd/MMM/yyyy).");
+            returnDate = null;
+            DateTime parsedDate;
+            if (!string.IsNullOrWhiteSpace(txterdate.Text))
+            {
+                if (!TryParseStockOutDate(txterdate.Text, out parsedDate))
+                    errors.Add("Enter a valid Expected Return Date (dd/MMM/yyyy), or leave it blank.");
+                else if (parsedDate < issueDate)
+                    errors.Add("Expected Return Date cannot be before Issue Date.");
+                else returnDate = parsedDate;
+            }
+            if (TxtEmail.Visible && !string.IsNullOrWhiteSpace(TxtEmail.Text)
+                && !Regex.IsMatch(TxtEmail.Text.Trim(), @"^[^\s@]+@[^\s@]+\.[^\s@]+$"))
+                errors.Add("Enter a valid Email address.");
+            if (HasSelection(ddlsrno) && HasSelection(ddlassetcode)
+                && ddlsrno.SelectedValue != ddlassetcode.SelectedValue)
+                errors.Add("Serial No. and Asset Code must refer to the same asset.");
+            return errors;
+        }
+
+        private void ShowStockOutAlert(string message)
+        {
+            ScriptManager.RegisterStartupScript(this, GetType(), "stockOutMessage",
+                "alert(" + HttpUtility.JavaScriptStringEncode(message, true) + ");", true);
+        }
+
         protected void btnsubmit_Click(object sender, EventArgs e)
         {
-            string empName = "";
-            SqlConnection con2 = new SqlConnection(strCon);
-            SqlCommand SelectCommand = new SqlCommand("Select Emp_Name from [dbo].[TblEmpMaster] where [Emp_Code] = '" + ddlemployee.SelectedValue + "'", con2);
-            SqlDataReader myreader;
-            con2.Open();
-
-            myreader = SelectCommand.ExecuteReader();
-
-            List<String> lstEmails = new List<String>();
-            while (myreader.Read())
+            if (Session["login"] == null)
             {
-                empName = myreader.GetString(0);
-
+                ShowStockOutAlert("Your session has expired. Please sign in again before submitting.");
+                return;
             }
-            con2.Close();
-
-
-            int result = 0;
-            SqlConnection con = new SqlConnection(strCon);
-
-            SqlCommand cmd = new SqlCommand("stp_InsertInv_StockOut", con);
-            cmd.CommandType = CommandType.StoredProcedure;
-
-            SqlParameter paramqty = new SqlParameter()
+            if (ViewState["SubmissionToken"] == null || Session[SubmissionSessionKey] == null)
             {
-                ParameterName = "@StockOut_Qty",
-                Value = Convert.ToInt32("1")
-            };
-            cmd.Parameters.Add(paramqty);
-
-            SqlParameter paramempCode = new SqlParameter()
-            {
-                ParameterName = "@StockOut_EmpCode",
-                Value = ddlemployee.SelectedValue
-            };
-            cmd.Parameters.Add(paramempCode);
-
-            SqlParameter paramEmpName = new SqlParameter()
-            {
-                ParameterName = "@StockOut_EmpName",
-                Value = empName
-            };
-            cmd.Parameters.Add(paramEmpName);
-
-            SqlParameter paramCostCenter = new SqlParameter()
-            {
-                ParameterName = "@StockOut_CostCenter",
-                Value = ""
-            };
-            cmd.Parameters.Add(paramCostCenter);
-
-            SqlParameter paramissuedDate = new SqlParameter()
-            {
-                ParameterName = "@StockOut_IssueDate",
-                Value = Convert.ToDateTime(txtdate.Text)
-            };
-            cmd.Parameters.Add(paramissuedDate);
-
-            SqlParameter paramIssueType = new SqlParameter()
-            {
-                ParameterName = "@StockOut_IssueType",
-                Value = ddlissuetype.SelectedValue
-            };
-            cmd.Parameters.Add(paramIssueType);
-
-            SqlParameter paramremarks = new SqlParameter()
-            {
-                ParameterName = "@StockOut_Remarks",
-                Value = txtremarks.Text
-            };
-            cmd.Parameters.Add(paramremarks);
-
-            SqlParameter paramProdDetails = new SqlParameter()
-            {
-                ParameterName = "@StockOut_ProdDetail_Id",
-                Value = Convert.ToInt32(ddlsrno.SelectedValue)
-            };
-            cmd.Parameters.Add(paramProdDetails);
-
-            DateTime ErDate;
-            if (txterdate.Text == String.Empty)
-            {
-                ErDate = System.DateTime.Now;
+                ShowStockOutAlert("This form has already been submitted or expired. Reload Stock Out to start a new entry.");
+                return;
             }
-            else
+            DateTime issueDate;
+            DateTime? returnDate;
+            var errors = ValidateStockOut(out issueDate, out returnDate);
+            if (errors.Count > 0)
             {
-                ErDate = Convert.ToDateTime(txterdate.Text);
+                ShowStockOutAlert(string.Join(Environment.NewLine, errors));
+                return;
             }
-            SqlParameter paramERDate = new SqlParameter()
+            int productDetailId = Convert.ToInt32(ddlsrno.SelectedValue);
+            int stockOutId;
+            string employeeCode = ddlemployee.Visible ? ddlemployee.SelectedValue : "";
+            string employeeName = "";
+            using (var con = new SqlConnection(strCon))
             {
-                ParameterName = "@StockOut_ERDate",
-                Value = ErDate
-            };
-            cmd.Parameters.Add(paramERDate);
-
-            SqlParameter paramCreatedBy = new SqlParameter()
-            {
-                ParameterName = "@StockOut_CreatedBy",
-                Value = Session["login"].ToString()
-            };
-            cmd.Parameters.Add(paramCreatedBy);
-
-            SqlParameter paramCreatedDate = new SqlParameter()
-            {
-                ParameterName = "@StockOut_CreatedDate",
-                Value = System.DateTime.Now.Date
-            };
-            cmd.Parameters.Add(paramCreatedDate);
-
-
-
-            SqlParameter paramMpdifiedDate = new SqlParameter()
-            {
-                ParameterName = "@StockOut_ModifiedDate",
-                Value = System.DateTime.Now.Date
-            };
-            cmd.Parameters.Add(paramMpdifiedDate);
-
-            SqlParameter paramOACe = new SqlParameter()
-            {
-                ParameterName = "@StockOut_OAC",
-                Value = ddlOAC.SelectedValue
-            };
-            cmd.Parameters.Add(paramOACe);
-
-            SqlParameter paramReturnable = new SqlParameter()
-            {
-                ParameterName = "@Stockout_Returnable",
-                Value = ""
-            };
-            cmd.Parameters.Add(paramReturnable);
-
-            SqlParameter paramGetPassNo = new SqlParameter()
-            {
-                ParameterName = "@Stockout_GatePassNo",
-                Value = Convert.ToInt32("0")
-            };
-            cmd.Parameters.Add(paramGetPassNo);
-
-            SqlParameter paramSohid = new SqlParameter()
-            {
-                ParameterName = "@Stockout_SOHID",
-                Value = ddlissuedhw.SelectedValue
-            };
-            cmd.Parameters.Add(paramSohid);
-
-            String a;
-            // If user left the dropdown on the default placeholder (value "-1") or nothing selected,
-            // don't store the placeholder text in the database. Save empty string instead.
-            if (txtresven.SelectedItem == null || txtresven.SelectedValue == "-1" || string.IsNullOrWhiteSpace(txtresven.SelectedItem.Text))
-            {
-                a = "";
+                try
+                {
+                    con.Open();
+                    using (var transaction = con.BeginTransaction(IsolationLevel.Serializable))
+                    {
+                        // Lock the asset so other sessions cannot issue it concurrently.
+                        bool sharedSoftware;
+                        using (var asset = new SqlCommand(@"SELECT p.Product_ItemType, p.Product_Serial_Available
+                            FROM Inv_ProductDetail_Master d WITH (UPDLOCK, HOLDLOCK)
+                            INNER JOIN Inv_Product_Master p ON p.Product_Id = d.ProductDetail_Product_Id
+                            WHERE d.ProductDetail_Id = @Id AND d.ProductDetail_Product_Id = @Product
+                            AND d.ProductDetail_Make_Id = @Make AND d.ProductDetail_ProdType_Id = @Type
+                            AND (d.ProductDetail_ProdModel_Id = @Model
+                                 OR (p.Product_ItemType = 'Software' AND p.Product_Serial_Available = 'NO'))
+                            AND p.Product_ItemType = @ItemType", con, transaction))
+                        {
+                            asset.Parameters.AddWithValue("@Id", productDetailId);
+                            asset.Parameters.AddWithValue("@Product", ddlproduct.SelectedValue);
+                            asset.Parameters.AddWithValue("@Make", ddlmake.SelectedValue);
+                            asset.Parameters.AddWithValue("@Type", ddltype.SelectedValue);
+                            asset.Parameters.AddWithValue("@Model", ddlmodel.SelectedValue);
+                            asset.Parameters.AddWithValue("@ItemType", typemaster.SelectedValue);
+                            using (var reader = asset.ExecuteReader())
+                            {
+                                if (!reader.Read())
+                                    throw new InvalidOperationException("The selected asset does not match Product, Make, Type and Model. Please select it again.");
+                                sharedSoftware = reader[0].ToString() == "Software" && reader[1].ToString() == "NO";
+                            }
+                        }
+                        using (var duplicate = new SqlCommand(@"SELECT COUNT(*) FROM Inv_StockOut o
+                            WHERE o.StockOut_ProdDetail_Id = @Id
+                            AND NOT EXISTS (SELECT 1 FROM Inv_StockReturn r WHERE r.StockReturn_StockOut_Id = o.StockOut_Id)
+                            AND (@Shared = 0 OR (ISNULL(o.StockOut_EmpCode, '') = @Employee
+                                AND ISNULL(CONVERT(varchar(50), o.Stockout_SOHID), '') = @Hardware))", con, transaction))
+                        {
+                            duplicate.Parameters.AddWithValue("@Id", productDetailId);
+                            duplicate.Parameters.AddWithValue("@Shared", sharedSoftware);
+                            duplicate.Parameters.AddWithValue("@Employee", employeeCode);
+                            duplicate.Parameters.AddWithValue("@Hardware", ddlissuedhw.Visible ? ddlissuedhw.SelectedValue : "");
+                            if (Convert.ToInt32(duplicate.ExecuteScalar()) > 0)
+                                throw new InvalidOperationException("This asset is already issued. Refresh the asset selection before submitting another entry.");
+                        }
+                        if (ddlemployee.Visible)
+                        {
+                            using (var employee = new SqlCommand("SELECT Emp_Name FROM TblEmpMaster WHERE Emp_Code = @Code", con, transaction))
+                            {
+                                employee.Parameters.AddWithValue("@Code", employeeCode);
+                                employeeName = Convert.ToString(employee.ExecuteScalar());
+                                if (string.IsNullOrWhiteSpace(employeeName))
+                                    throw new InvalidOperationException("Please select a valid employee.");
+                            }
+                        }
+                        using (var cmd = new SqlCommand("stp_InsertInv_StockOut", con, transaction))
+                        {
+                            cmd.CommandType = CommandType.StoredProcedure;
+                            cmd.Parameters.AddWithValue("@StockOut_Qty", 1);
+                            cmd.Parameters.AddWithValue("@StockOut_EmpCode", employeeCode);
+                            cmd.Parameters.AddWithValue("@StockOut_EmpName", employeeName);
+                            cmd.Parameters.AddWithValue("@StockOut_CostCenter", "");
+                            cmd.Parameters.AddWithValue("@StockOut_IssueDate", issueDate);
+                            cmd.Parameters.AddWithValue("@StockOut_IssueType", ddlissuetype.SelectedValue);
+                            cmd.Parameters.AddWithValue("@StockOut_Remarks", txtremarks.Text.Trim());
+                            cmd.Parameters.AddWithValue("@StockOut_ProdDetail_Id", productDetailId);
+                            cmd.Parameters.Add("@StockOut_ERDate", SqlDbType.DateTime).Value = (object)returnDate ?? DBNull.Value;
+                            cmd.Parameters.AddWithValue("@StockOut_CreatedBy", Session["login"].ToString());
+                            cmd.Parameters.AddWithValue("@StockOut_CreatedDate", DateTime.Today);
+                            cmd.Parameters.AddWithValue("@StockOut_ModifiedDate", DateTime.Today);
+                            cmd.Parameters.AddWithValue("@StockOut_OAC", ddlOAC.SelectedValue);
+                            cmd.Parameters.AddWithValue("@Stockout_Returnable", "");
+                            cmd.Parameters.AddWithValue("@Stockout_GatePassNo", 0);
+                            cmd.Parameters.AddWithValue("@Stockout_SOHID", ddlissuedhw.Visible ? ddlissuedhw.SelectedValue : "");
+                            cmd.Parameters.AddWithValue("@Stockout_Responsible", txtresven.Visible ? txtresven.SelectedItem.Text : "");
+                            cmd.Parameters.AddWithValue("@Stockout_Location", txtlocation.Visible ? txtlocation.Text.Trim() : "");
+                            cmd.ExecuteNonQuery();
+                        }
+                        using (var inserted = new SqlCommand(@"SELECT TOP 1 StockOut_Id FROM Inv_StockOut
+                            WHERE StockOut_ProdDetail_Id = @Id ORDER BY StockOut_Id DESC", con, transaction))
+                        {
+                            inserted.Parameters.AddWithValue("@Id", productDetailId);
+                            stockOutId = Convert.ToInt32(inserted.ExecuteScalar());
+                            if (stockOutId <= 0) throw new InvalidOperationException("Stock Out was not saved. Please try again.");
+                        }
+                        if (ddlemployee.Visible)
+                            AssignAttachedSubitemsToParentEmployee(con, transaction, productDetailId, employeeCode, employeeName, issueDate);
+                        transaction.Commit();
+                    }
+                }
+                catch (InvalidOperationException ex)
+                {
+                    ShowStockOutAlert(ex.Message);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Trace.TraceError("Stock Out save failed: {0}", ex);
+                    ShowStockOutAlert("Stock Out could not be saved. Your entries have been kept; please try again.");
+                    return;
+                }
             }
-            else
-            {
-                a = txtresven.SelectedItem.Text;
-            }
-
-            SqlParameter paramresponsible = new SqlParameter()
-            {
-                ParameterName = "@Stockout_Responsible",
-                Value = a
-            };
-            cmd.Parameters.Add(paramresponsible);
-
-            SqlParameter paramLocation = new SqlParameter()
-            {
-                ParameterName = "@Stockout_Location",
-                Value = txtlocation.Text
-            };
-            cmd.Parameters.Add(paramLocation);
-
-
-            con.Open();
+            // Notification failure must never invite a second insert after the save commits.
+            Session.Remove(SubmissionSessionKey);
+            string message = "Stock Out saved successfully.";
             try
             {
-                cmd.ExecuteNonQuery();
-                result = 1;
-
-
+                if (TxtEmail.Visible && typemaster.SelectedValue != "Software"
+                    && !string.Equals(TxtEmail.Text.Trim(), "Ashok.Dembla@khd.com", StringComparison.OrdinalIgnoreCase))
+                    SendStockOutNotification(stockOutId);
             }
             catch (Exception ex)
             {
-
-                result = -1;
-                throw;
+                System.Diagnostics.Trace.TraceError("Stock Out {0} saved, but email failed: {1}", stockOutId, ex);
+                message += " Email notification could not be sent. The entry is saved; do not submit it again.";
             }
-            //SqlDataAdapter Da = new SqlDataAdapter(cmd);
-            //DataSet Ds = new DataSet();
-            //Da.Fill(Ds);
-            con.Close();
-
-
-
-            //SqlConnection con2 = new SqlConnection(strCon);
-
-            string strqryOut = "select top 1 StockOut_Id,Product_Name,make_name,prodtype_name,prodmodel_name,StockOut_EmpName,StockOut_CostCenter,StockOut_IssueType,StockOut_Remarks,ProductDetail_SerialNo,Product_ItemType from Inv_StockOut" +
-                            " left join Inv_ProductDetail_Master on Inv_StockOut.StockOut_ProdDetail_Id=Inv_ProductDetail_Master.ProductDetail_Id" +
-                            " inner join Inv_Product_Master on Inv_Product_Master.Product_Id=Inv_ProductDetail_Master.ProductDetail_Product_Id" +
-                            " left join [dbo].[Inv_Make_Master] on inv_productdetail_master.ProductDetail_Make_Id =[Inv_Make_Master].Make_Id " +
-                            " left join [dbo].[Inv_ProdType] on inv_productdetail_master.ProductDetail_ProdType_Id =[Inv_ProdType].ProdType_Id " +
-                            " left join [dbo].[Inv_ProdModel] on inv_productdetail_master.ProductDetail_ProdModel_Id =[Inv_ProdModel].ProdModel_id " +
-                           " order by StockOut_Id desc";
-            SqlDataAdapter DaOut = new SqlDataAdapter(strqryOut, con);
-            DataSet DsOut = new DataSet();
-            DaOut.Fill(DsOut);
-            if (DsOut.Tables[0].Rows.Count > 0)
-            {
-
-                if (TxtEmail.Text != "" && TxtEmail.Text != "Ashok.Dembla@khd.com" && DsOut.Tables[0].Rows[0]["Product_ItemType"].ToString() != "Software")
-                {
-                    MailItToUser(DsOut.Tables[0].Rows[0]["Product_Name"].ToString(), DsOut.Tables[0].Rows[0]["make_name"].ToString(), DsOut.Tables[0].Rows[0]["Prodtype_Name"].ToString(), DsOut.Tables[0].Rows[0]["Prodmodel_Name"].ToString(), DsOut.Tables[0].Rows[0]["ProductDetail_SerialNo"].ToString(), DsOut.Tables[0].Rows[0]["Product_ItemType"].ToString(), DsOut.Tables[0].Rows[0]["StockOut_EmpName"].ToString(), DsOut.Tables[0].Rows[0]["StockOut_CostCenter"].ToString(), DsOut.Tables[0].Rows[0]["StockOut_IssueType"].ToString(), DsOut.Tables[0].Rows[0]["StockOut_Remarks"].ToString(), TxtEmail.Text.ToString());
-                }
-
-            }
-
-            if (result == 1)
-            {
-                AssignAttachedSubitemsToParentEmployee(Convert.ToInt32(ddlsrno.SelectedValue), ddlemployee.SelectedValue, empName, Convert.ToDateTime(txtdate.Text));
-                ScriptManager.RegisterStartupScript(this, this.GetType(), "alertscript", "alert('Successfully Added');", true);
-
-            }
-
-
-            Clear();
-            FillGrid();
-            txtdate.Text = DateTime.Now.ToString("dd/MMM/yyyy", System.Globalization.CultureInfo.InvariantCulture);
-
+            Session["StockOutSavedMessage"] = message;
+            Response.Redirect("StockOut.aspx", false);
+            Context.ApplicationInstance.CompleteRequest();
         }
 
-        private void AssignAttachedSubitemsToParentEmployee(int parentProductDetailId, string employeeCode, string employeeName, DateTime issueDate)
+        private void SendStockOutNotification(int stockOutId)
         {
-            using (SqlConnection con = new SqlConnection(strCon))
+            using (var con = new SqlConnection(strCon))
+            using (var cmd = new SqlCommand(@"SELECT Product_Name, Make_Name, ProdType_Name, ProdModel_Name,
+                ProductDetail_SerialNo, Product_ItemType, StockOut_EmpName, StockOut_CostCenter,
+                StockOut_IssueType, StockOut_Remarks FROM Inv_StockOut o
+                INNER JOIN Inv_ProductDetail_Master d ON o.StockOut_ProdDetail_Id = d.ProductDetail_Id
+                INNER JOIN Inv_Product_Master p ON p.Product_Id = d.ProductDetail_Product_Id
+                LEFT JOIN Inv_Make_Master m ON m.Make_Id = d.ProductDetail_Make_Id
+                LEFT JOIN Inv_ProdType t ON t.ProdType_Id = d.ProductDetail_ProdType_Id
+                LEFT JOIN Inv_ProdModel model ON model.ProdModel_Id = d.ProductDetail_ProdModel_Id
+                WHERE o.StockOut_Id = @Id", con))
             {
-                string query = @"UPDATE Inv_StockOut
-                                 SET StockOut_EmpCode = @EmployeeCode,
-                                     StockOut_EmpName = @EmployeeName,
-                                     StockOut_IssueDate = @IssueDate,
-                                     StockOut_ModifiedDate = @ModifiedDate,
-                                     StockOut_CreatedBy = @ModifiedBy
-                                 WHERE StockOut_OAC = 'Subitem'
-                                   AND Stockout_SOHID = @ParentProductDetailId
-                                   AND StockOut_Id NOT IN (SELECT StockReturn_StockOut_Id FROM Inv_StockReturn)";
-
-                using (SqlCommand cmd = new SqlCommand(query, con))
-                {
-                    cmd.Parameters.AddWithValue("@EmployeeCode", employeeCode);
-                    cmd.Parameters.AddWithValue("@EmployeeName", employeeName);
-                    cmd.Parameters.AddWithValue("@IssueDate", issueDate);
-                    cmd.Parameters.AddWithValue("@ModifiedDate", DateTime.Today);
-                    cmd.Parameters.AddWithValue("@ModifiedBy", Session["login"].ToString());
-                    cmd.Parameters.AddWithValue("@ParentProductDetailId", parentProductDetailId);
-
-                    con.Open();
-                    cmd.ExecuteNonQuery();
-                }
+                cmd.Parameters.AddWithValue("@Id", stockOutId);
+                con.Open();
+                using (var reader = cmd.ExecuteReader())
+                    if (reader.Read())
+                        MailItToUser(reader[0].ToString(), reader[1].ToString(), reader[2].ToString(),
+                            reader[3].ToString(), reader[4].ToString(), reader[5].ToString(), reader[6].ToString(),
+                            reader[7].ToString(), reader[8].ToString(), reader[9].ToString(), TxtEmail.Text.Trim());
             }
         }
 
+        private void AssignAttachedSubitemsToParentEmployee(SqlConnection con, SqlTransaction transaction,
+            int parentProductDetailId, string employeeCode, string employeeName, DateTime issueDate)
+        {
+            using (var cmd = new SqlCommand(@"UPDATE Inv_StockOut
+                SET StockOut_EmpCode = @EmployeeCode, StockOut_EmpName = @EmployeeName,
+                    StockOut_IssueDate = @IssueDate, StockOut_ModifiedDate = @ModifiedDate,
+                    StockOut_CreatedBy = @ModifiedBy
+                WHERE StockOut_OAC = 'Subitem' AND Stockout_SOHID = @ParentProductDetailId
+                AND NOT EXISTS (SELECT 1 FROM Inv_StockReturn r WHERE r.StockReturn_StockOut_Id = Inv_StockOut.StockOut_Id)", con, transaction))
+            {
+                cmd.Parameters.AddWithValue("@EmployeeCode", employeeCode);
+                cmd.Parameters.AddWithValue("@EmployeeName", employeeName);
+                cmd.Parameters.AddWithValue("@IssueDate", issueDate);
+                cmd.Parameters.AddWithValue("@ModifiedDate", DateTime.Today);
+                cmd.Parameters.AddWithValue("@ModifiedBy", Session["login"].ToString());
+                cmd.Parameters.AddWithValue("@ParentProductDetailId", parentProductDetailId);
+                cmd.ExecuteNonQuery();
+            }
+        }
 
         protected void MailItToUser(string Product, string Make, string ProdType, string ProdModel, string SerialNo, string Category, string Employee, string CostCenter, string issuetype, string remarks, string EmpEmail)
         {
